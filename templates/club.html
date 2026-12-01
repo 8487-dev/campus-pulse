@@ -1,0 +1,7 @@
+{% extends "base.html" %}{% block body %}
+<h1>My events</h1><a class="btn" href="{{ url_for('new_event') }}">Post an event</a>
+{% for e in rows %}<a class="card event-row" href="{{ url_for('manage', eid=e.id) }}">
+<strong>{{ e.title }}</strong><span class="meta">{{ e.starts|pretty }} · {{ e.venue }}</span>
+<span>{{ e.taken }}/{{ e.capacity }} booked · {{ e.came }} checked in</span></a>
+{% else %}<p class="empty">You haven't posted an event yet.</p>{% endfor %}
+{% endblock %}

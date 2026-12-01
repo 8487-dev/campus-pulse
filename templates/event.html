@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block body %}
+<section class="card"><span class="tag">{{ ev.category }}</span>
+<h1>{{ ev.title }}</h1>
+<p class="meta">{{ ev.starts|pretty }} · {{ ev.venue }} · hosted by {{ ev.club }}</p>
+<p>{{ ev.description }}</p>
+<p class="seats">{{ taken }} of {{ ev.capacity }} seats taken</p>
+{% if past %}<p class="empty">This event has started.</p>
+{% elif not g.user %}<a class="btn" href="{{ url_for('login') }}">Sign in to RSVP</a>
+{% elif g.user.role=='student' %}
+  {% if ticket %}<p>You're going. <a href="{{ url_for('tickets') }}">View your ticket</a></p>
+  {% elif taken>=ev.capacity %}<p class="empty">This event is full.</p>
+  {% else %}<form method="post" action="{{ url_for('rsvp', eid=ev.id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn">Get my ticket</button></form>{% endif %}
+{% elif g.user.id==ev.club_id %}<a class="btn" href="{{ url_for('manage', eid=ev.id) }}">Manage event</a>{% endif %}
+</section>{% endblock %}

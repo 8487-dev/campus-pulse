@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block body %}
+<section class="card narrow"><h1>Join as a student</h1>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Full name<input name="name" required maxlength="60"></label>
+<label>Email<input type="email" name="email" required></label>
+<label>Password (8+ characters)<input type="password" name="password" minlength="8" required></label>
+<button class="btn">Create account</button></form>
+<p class="meta">Clubs get their accounts from the campus admin.</p></section>
+{% endblock %}

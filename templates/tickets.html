@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block body %}
+<h1>My tickets</h1>
+{% for r in rows %}
+<section class="card ticket"><div><strong>{{ r.title }}</strong><p class="meta">{{ r.starts|pretty }} · {{ r.venue }}</p>
+<p>Code: <code>{{ r.code }}</code></p>
+{% if r.checked_in %}<span class="tag ok">Checked in</span>
+{% else %}<form method="post" action="{{ url_for('cancel', eid=r.event_id) }}"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small ghost">Cancel ticket</button></form>{% endif %}</div>
+<div class="qr" data-code="{{ r.code }}"></div></section>
+{% else %}<p class="empty">No tickets yet. <a href="{{ url_for('home') }}">Browse events</a>.</p>{% endfor %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+document.querySelectorAll(".qr").forEach(el=>{
+  try{ new QRCode(el,{text:el.dataset.code,width:140,height:140,correctLevel:QRCode.CorrectLevel.M}); }
+  catch(e){ el.textContent="Show the code at the door."; }
+});
+</script>{% endblock %}

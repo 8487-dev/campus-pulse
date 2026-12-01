@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block body %}
+<section class="hero"><h1>What's happening on campus</h1><p>Find an event, grab a seat, show your QR at the door.</p></section>
+<form class="filters" method="get">
+<input name="q" value="{{ f.q }}" placeholder="Search events, venues, clubs">
+<select name="category"><option value="">All types</option>{% for c in CATEGORIES %}<option {{ 'selected' if f.category==c }}>{{c}}</option>{% endfor %}</select>
+<button class="btn small">Search</button></form>
+<div class="grid">
+{% for e in events %}
+<a class="event" href="{{ url_for('event', eid=e.id) }}">
+<span class="when">{{ e.starts|pretty }}</span>
+<strong>{{ e.title }}</strong>
+<span>{{ e.club }} · {{ e.venue }}</span>
+<span class="seats {{ 'full' if e.taken>=e.capacity }}">{{ 'Full' if e.taken>=e.capacity else (e.capacity-e.taken ~ ' seats left') }}</span>
+<span class="tag">{{ e.category }}</span></a>
+{% else %}<p class="empty">No upcoming events match. Clubs can post one after signing in.</p>{% endfor %}
+</div>{% endblock %}

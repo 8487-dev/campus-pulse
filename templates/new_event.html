@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block body %}
+<section class="card"><h1>Post an event</h1>
+<form method="post"><input type="hidden" name="csrf" value="{{ csrf }}">
+<label>Title<input name="title" required maxlength="80"></label>
+<label>Type<select name="category">{% for c in CATEGORIES %}<option>{{c}}</option>{% endfor %}</select></label>
+<label>Venue<input name="venue" required maxlength="80"></label>
+<label>Starts<input type="datetime-local" name="starts" required></label>
+<label>Seats available<input type="number" name="capacity" min="1" max="5000" required></label>
+<label>Description<textarea name="description" required maxlength="1500"></textarea></label>
+<button class="btn">Publish event</button></form></section>
+{% endblock %}

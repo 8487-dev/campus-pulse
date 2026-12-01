@@ -1,0 +1,28 @@
+{% extends "base.html" %}{% block body %}
+<section class="card"><h1>{{ ev.title }}</h1>
+<p class="meta">{{ ev.starts|pretty }} · {{ ev.venue }} · {{ guests|length }}/{{ ev.capacity }} booked</p>
+<h2>Check in a guest</h2>
+<form id="ci" method="post" action="{{ url_for('checkin', eid=ev.id) }}" class="inline">
+<input type="hidden" name="csrf" value="{{ csrf }}"><input name="code" id="code" placeholder="Ticket code" autocomplete="off" required>
+<button class="btn small">Check in</button><button type="button" class="btn small ghost" id="scan">Scan QR</button></form>
+<video id="cam" class="hidden" playsinline></video><p id="res" class="meta" role="status"></p></section>
+<section class="card"><div class="row"><h2>Guests</h2><a href="{{ url_for('guests_csv', eid=ev.id) }}">Download CSV</a></div>
+<table><tr><th>Name</th><th>Email</th><th>Status</th></tr>
+{% for g2 in guests %}<tr><td>{{ g2.name }}</td><td>{{ g2.email }}</td><td>{{ 'Checked in ' ~ g2.checked_in[11:16] if g2.checked_in else 'Booked' }}</td></tr>
+{% else %}<tr><td colspan="3" class="empty">No RSVPs yet.</td></tr>{% endfor %}</table>
+<form method="post" action="{{ url_for('delete_event', eid=ev.id) }}" onsubmit="return confirm('Delete this event and all tickets?')"><input type="hidden" name="csrf" value="{{ csrf }}"><button class="btn small ghost">Delete event</button></form></section>
+<script>
+const csrf="{{ csrf }}", url="{{ url_for('checkin', eid=ev.id) }}", res=document.getElementById("res");
+async function send(code){
+  const r=await fetch(url,{method:"POST",headers:{"Content-Type":"application/json","X-CSRF":csrf},body:JSON.stringify({code})});
+  const j=await r.json(); res.textContent=j.msg; res.style.color=j.ok?"var(--done)":"var(--open)"; if(j.ok) setTimeout(()=>location.reload(),1200);
+}
+document.getElementById("scan").onclick=async()=>{
+  if(!("BarcodeDetector" in window)){res.textContent="Camera scanning isn't supported in this browser. Type the code instead.";return;}
+  const cam=document.getElementById("cam"); cam.classList.remove("hidden");
+  cam.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}}); await cam.play();
+  const det=new BarcodeDetector({formats:["qr_code"]}); let busy=false;
+  const tick=async()=>{ if(!busy){ const b=await det.detect(cam).catch(()=>[]); if(b.length){busy=true; await send(b[0].rawValue); setTimeout(()=>busy=false,2500);} } requestAnimationFrame(tick); };
+  tick();
+};
+</script>{% endblock %}
