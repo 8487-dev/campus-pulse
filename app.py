@@ -1,4 +1,4 @@
-import csv, io, os, secrets, sqlite3, sys
+import csv, getpass, io, os, secrets, sqlite3, sys
 from datetime import datetime
 from functools import wraps
 from flask import (Flask, Response, abort, flash, g, jsonify, redirect,
@@ -6,17 +6,35 @@ from flask import (Flask, Response, abort, flash, g, jsonify, redirect,
 from werkzeug.security import check_password_hash, generate_password_hash
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-DB = os.path.join(BASE, "pulse.db")
+DB = os.path.abspath(os.environ.get("DB_FILE") or os.path.join(BASE, "pulse.db"))
 KEY_FILE = os.path.join(BASE, ".secret_key")
 CATEGORIES = ["Tech", "Cultural", "Sports", "Workshop", "Social", "Career"]
 
 app = Flask(__name__)
-if not os.path.exists(KEY_FILE):
-    with open(KEY_FILE, "w") as f:
-        f.write(secrets.token_hex(32))
-app.config["SECRET_KEY"] = open(KEY_FILE).read().strip()
-app.config["SESSION_COOKIE_HTTPONLY"] = True
-app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+PRODUCTION = os.environ.get("APP_ENV") == "production"
+secret = os.environ.get("SECRET_KEY")
+if PRODUCTION and (not secret or len(secret) < 32):
+    raise RuntimeError("Set a random SECRET_KEY of at least 32 characters in production.")
+if not secret:
+    if not os.path.exists(KEY_FILE):
+        try:
+            with open(KEY_FILE, "x") as f:
+                f.write(secrets.token_hex(32))
+        except FileExistsError:
+            pass
+    with open(KEY_FILE) as f:
+        secret = f.read().strip()
+app.config.update(SECRET_KEY=secret, SESSION_COOKIE_HTTPONLY=True,
+                  SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_SECURE=PRODUCTION,
+                  MAX_CONTENT_LENGTH=64 * 1024)
+
+@app.after_request
+def protect_response(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "same-origin"
+    response.headers["Cache-Control"] = "no-store"
+    return response
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users(
@@ -46,8 +64,36 @@ def close_db(_):
         d.close()
 
 def init_db():
+    os.makedirs(os.path.dirname(DB), exist_ok=True)
     with sqlite3.connect(DB) as c:
         c.executescript(SCHEMA)
+        c.execute("CREATE INDEX IF NOT EXISTS idx_events_starts ON events(starts)")
+        c.execute("CREATE INDEX IF NOT EXISTS idx_rsvps_user ON rsvps(user_id)")
+
+
+def create_club(email, password, name):
+    email = email.strip().lower()
+    name = name.strip()
+    if not name or "@" not in email or len(password) < 16:
+        raise ValueError("Provide a name, email and password of at least 16 characters.")
+    with sqlite3.connect(DB) as c:
+        c.execute("PRAGMA foreign_keys=ON")
+        c.execute("INSERT INTO users(name,email,pw,role) VALUES(?,?,?, 'club')",
+                  (name, email, generate_password_hash(password)))
+
+
+def bootstrap_club():
+    email = os.environ.get("CLUB_EMAIL", "").strip().lower()
+    password = os.environ.get("CLUB_PASSWORD", "")
+    if not email and not password:
+        return
+    with sqlite3.connect(DB) as c:
+        row = c.execute("SELECT role FROM users WHERE email=?", (email,)).fetchone()
+    if row:
+        if row[0] != "club":
+            raise RuntimeError("CLUB_EMAIL belongs to a student; choose another email.")
+        return  # Never replace an existing account or its events.
+    create_club(email, password, os.environ.get("CLUB_NAME", "Student Club"))
 
 @app.before_request
 def load_user():
@@ -59,7 +105,7 @@ def load_user():
 def csrf_protect():
     if request.method == "POST":
         sent = request.form.get("csrf") or request.headers.get("X-CSRF")
-        if not sent or sent != session.get("csrf"):
+        if not sent or not secrets.compare_digest(sent.encode(), session.get("csrf", "").encode()):
             abort(400, "Invalid form token. Go back and try again.")
 
 @app.context_processor
@@ -187,8 +233,8 @@ def rsvp(eid):
 @app.post("/events/<int:eid>/cancel")
 @login_required
 def cancel(eid):
-    db().execute("DELETE FROM rsvps WHERE event_id=? AND user_id=? AND checked_in IS NULL", (eid, g.user["id"]))
-    flash("Ticket cancelled.")
+    cur = db().execute("DELETE FROM rsvps WHERE event_id=? AND user_id=? AND checked_in IS NULL", (eid, g.user["id"]))
+    flash("Ticket cancelled." if cur.rowcount else "No cancellable ticket found.")
     return redirect(url_for("tickets"))
 
 @app.route("/tickets")
@@ -242,7 +288,9 @@ def manage(eid):
 @club_required
 def checkin(eid):
     own_event(eid)
-    code = (request.form.get("code") or (request.get_json(silent=True) or {}).get("code") or "").strip()
+    data = request.get_json(silent=True)
+    raw_code = request.form.get("code") or (data.get("code") if isinstance(data, dict) else None)
+    code = raw_code.strip() if isinstance(raw_code, str) else ""
     r = db().execute("""SELECT r.*, u.name FROM rsvps r JOIN users u ON u.id=r.user_id
                         WHERE r.event_id=? AND r.code=?""", (eid, code)).fetchone()
     if not r:
@@ -250,8 +298,12 @@ def checkin(eid):
     elif r["checked_in"]:
         res = dict(ok=False, msg=f"{r['name']} already checked in at {r['checked_in'][11:16]}.")
     else:
-        db().execute("UPDATE rsvps SET checked_in=? WHERE id=?", (datetime.now().isoformat(timespec="seconds"), r["id"]))
-        res = dict(ok=True, msg=f"Welcome, {r['name']}! Checked in.")
+        changed = db().execute("UPDATE rsvps SET checked_in=? WHERE id=? AND event_id=? AND code=? AND checked_in IS NULL",
+                               (datetime.now().isoformat(timespec="seconds"), r["id"], eid, code))
+        if changed.rowcount:
+            res = dict(ok=True, msg=f"Welcome, {r['name']}! Checked in.")
+        else:
+            res = dict(ok=False, msg="Ticket already checked in or no longer valid.")
     if request.is_json:
         return jsonify(res)
     flash(res["msg"])
@@ -269,24 +321,30 @@ def delete_event(eid):
 @club_required
 def guests_csv(eid):
     own_event(eid)
-    safe = lambda v: "'" + str(v) if str(v)[:1] in "=+-@" else str(v)
+    safe = lambda v: "'" + str(v) if str(v).lstrip()[:1] in ("=", "+", "-", "@") or str(v).startswith(("\t", "\r", "\n")) else str(v)
     out = io.StringIO()
     w = csv.writer(out)
     w.writerow(["Name", "Email", "Ticket", "Checked in"])
     for r in db().execute("""SELECT u.name, u.email, r.code, r.checked_in FROM rsvps r
                              JOIN users u ON u.id=r.user_id WHERE event_id=? ORDER BY u.name""", (eid,)):
-        w.writerow([safe(r["name"]), safe(r["email"]), r["code"], r["checked_in"] or ""])
+        w.writerow([safe(r["name"]), safe(r["email"]), safe(r["code"]), safe(r["checked_in"] or "")])
     return Response(out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=event-{eid}-guests.csv"})
 
-# CLI: python app.py makeclub email password "Club name"
+# CLI: python app.py makeclub email (password is entered privately)
 if __name__ == "__main__":
     init_db()
-    if len(sys.argv) >= 4 and sys.argv[1] == "makeclub":
-        name = sys.argv[4] if len(sys.argv) > 4 else "Student Club"
-        with sqlite3.connect(DB) as c:
-            c.execute("INSERT OR REPLACE INTO users(name,email,pw,role) VALUES(?,?,?, 'club')",
-                      (name, sys.argv[2].lower(), generate_password_hash(sys.argv[3])))
-        print("Club account ready:", sys.argv[2])
+    if len(sys.argv) > 1 and sys.argv[1] == "makeclub":
+        if len(sys.argv) < 3:
+            sys.exit("Usage: python app.py makeclub email")
+        email = sys.argv[2]
+        password = sys.argv[3] if len(sys.argv) >= 4 else getpass.getpass("Club password: ")
+        name = sys.argv[4] if len(sys.argv) >= 5 else input("Club name: ").strip()
+        try:
+            create_club(email, password, name)
+        except (ValueError, sqlite3.IntegrityError) as exc:
+            sys.exit("Club creation failed: " + str(exc))
+        print("Club account ready:", email)
     else:
-        app.run(debug=False, port=5000)
+        bootstrap_club()
+        app.run(debug=False, port=int(os.environ.get("PORT", "5000")))
