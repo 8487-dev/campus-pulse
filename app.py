@@ -331,7 +331,12 @@ def guests_csv(eid):
     return Response(out.getvalue(), mimetype="text/csv",
                     headers={"Content-Disposition": f"attachment; filename=event-{eid}-guests.csv"})
 
-# CLI: python app.py makeclub email (password is entered privately)
+# Runs when Gunicorn imports the app; the block below only runs with "python app.py"
+init_db()
+try:
+    bootstrap_club()
+except sqlite3.IntegrityError:
+    pass  # another worker already created the club account# CLI: python app.py makeclub email (password is entered privately)
 if __name__ == "__main__":
     init_db()
     if len(sys.argv) > 1 and sys.argv[1] == "makeclub":
